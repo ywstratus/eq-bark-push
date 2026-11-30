@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 from datetime import datetime, timedelta
@@ -160,6 +161,49 @@ def _validate(locations: Any, heartbeat: Any) -> tuple[list[dict], dict]:
     return clean, hb_updates
 
 
+def _validate_bark(bark: Any) -> dict[str, Any] | None:
+    """校验 Bark 推送通道。返回 None 表示这次不改动。"""
+    if not isinstance(bark, dict) or "servers" not in bark:
+        return None
+    servers_raw = bark.get("servers")
+    if not isinstance(servers_raw, list) or not servers_raw:
+        raise ValueError("至少保留一个 Bark 通道")
+
+    servers: list[dict[str, Any]] = []
+    any_enabled = False
+    for idx, item in enumerate(servers_raw, 1):
+        if not isinstance(item, dict):
+            raise ValueError(f"第 {idx} 个推送通道格式不对")
+        name = str(item.get("name") or f"通道{idx}").strip() or f"通道{idx}"
+        if len(name) > 20:
+            raise ValueError(f"通道名称最多 20 个字：{name}")
+        base = str(item.get("base_url") or "").strip().rstrip("/")
+        if not base:
+            raise ValueError(f"「{name}」缺少服务器地址")
+        if not base.startswith(("http://", "https://")):
+            raise ValueError(f"「{name}」的地址必须以 http:// 或 https:// 开头")
+        if len(base) > 200:
+            raise ValueError(f"「{name}」的地址太长")
+
+        keys_raw = item.get("device_keys")
+        if isinstance(keys_raw, str):
+            keys_raw = re.split(r"[,\s]+", keys_raw.strip())
+        keys = [str(k).strip() for k in (keys_raw or []) if str(k).strip()]
+        for key in keys:
+            if len(key) < 4 or len(key) > 120 or " " in key:
+                raise ValueError(f"「{name}」里的 key 看起来不对：{key[:12]}…")
+
+        enabled = bool(item.get("enabled", True))
+        if enabled and not keys:
+            raise ValueError(f"「{name}」是启用状态，但没有填 key")
+        any_enabled = any_enabled or enabled
+        servers.append({"name": name, "enabled": enabled, "base_url": base, "device_keys": keys})
+
+    if not any_enabled:
+        raise ValueError("至少要启用一个推送通道，否则不会收到任何通知")
+    return {"servers": servers}
+
+
 # ---------------------------------------------------------------- 页面
 
 PAGE = """<!doctype html>
@@ -202,6 +246,14 @@ label select,label input[type=number]{width:auto;min-width:96px}
 .src{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #242833;font-size:13px}
 .src:last-child{border-bottom:0}
 .src .k{color:#b7bec9}.src .v{color:#8b93a1;font-variant-numeric:tabular-nums}
+.srv{border:1px solid #2a2f38;border-radius:10px;padding:10px 12px;margin-bottom:10px}
+.srvhead{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.srvhead .bn{width:132px;flex:none}
+.srvhead label{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;color:#b7bec9}
+.srvhead .remove{margin-left:auto}
+.srvrow{display:flex;align-items:center;gap:8px;margin-top:6px}
+.srvrow>span{min-width:34px;color:#8b93a1;font-size:12.5px}
+code{background:#12141a;border:1px solid #2a2f38;border-radius:4px;padding:1px 5px;font-size:12px}
 a.link{color:#7aa7f0;text-decoration:none;font-size:13px}
 @media(max-width:640px){.sub{padding-left:0}th:nth-child(4),td:nth-child(4),th:nth-child(5),td:nth-child(5){display:none}}
 </style></head>
@@ -224,6 +276,16 @@ a.link{color:#7aa7f0;text-decoration:none;font-size:13px}
       <button id="geoBtn">用出口 IP 定位并添加</button>
       <a class="link" href="https://lbs.qq.com/getPoint/" target="_blank" rel="noreferrer">地图上取坐标 ↗</a>
     </div>
+  </section>
+
+  <section class="card">
+    <h2>Bark 推送</h2>
+    <p class="hint">默认用官方服务器 <code>https://api.day.app</code>。
+      若你自建了 bark-server，把地址改成 <code>http://192.168.x.x:8080</code> 或
+      <code>https://bark.你的域名</code>。换服务器后 key 要在那台服务器上重新获取；
+      多个 key（比如家里人手机）用逗号分隔。</p>
+    <div id="barkList"></div>
+    <div class="row"><button id="addBark">+ 添加推送通道</button></div>
   </section>
 
   <section class="card">
@@ -293,6 +355,28 @@ function addRow(loc) {
   $('locBody').appendChild(tr);
 }
 
+function keysOf(s) { return s && s.device_keys ? s.device_keys.join(', ') : ''; }
+
+function addServer(s) {
+  const div = document.createElement('div');
+  div.className = 'srv';
+  div.innerHTML =
+    '<div class="srvhead">' +
+      '<input class="bn" value="' + esc(s && s.name || 'official') + '" placeholder="official">' +
+      '<label><input type="checkbox" class="be"' + ((!s || s.enabled !== false) ? ' checked' : '') + '> 启用</label>' +
+      '<button class="remove" title="删除">×</button>' +
+    '</div>' +
+    '<div class="srvrow"><span>地址</span><input class="bu" value="' +
+      esc(s && s.base_url || 'https://api.day.app') + '" placeholder="https://api.day.app"></div>' +
+    '<div class="srvrow"><span>Key</span><input class="bk" value="' + esc(keysOf(s)) +
+      '" placeholder="key1, key2"></div>';
+  div.querySelector('.remove').onclick = () => {
+    if (document.querySelectorAll('#barkList .srv').length <= 1) { toast('至少保留一个推送通道', false); return; }
+    div.remove();
+  };
+  $('barkList').appendChild(div);
+}
+
 function collect() {
   const locations = [...document.querySelectorAll('#locBody tr')].map(tr => ({
     name: tr.querySelector('.n').value.trim(),
@@ -310,7 +394,13 @@ function collect() {
     after_minutes: Number($('adAfter').value || 15),
     repeat_hours: Number($('adRepeat').value || 6),
   };
-  return { locations, heartbeat: hb };
+  const bark = { servers: [...document.querySelectorAll('#barkList .srv')].map(d => ({
+    name: d.querySelector('.bn').value.trim(),
+    enabled: d.querySelector('.be').checked,
+    base_url: d.querySelector('.bu').value.trim(),
+    device_keys: d.querySelector('.bk').value.trim(),
+  })) };
+  return { locations, heartbeat: hb, bark };
 }
 
 function toast(text, ok) {
@@ -342,6 +432,11 @@ function render(data) {
 
   $('locBody').innerHTML = '';
   (data.config.locations || []).forEach(addRow);
+
+  const servers = (data.config.bark && data.config.bark.servers) || [];
+  $('barkList').innerHTML = '';
+  servers.forEach(addServer);
+  if (!servers.length) addServer(null);
 
   const hb = data.config.heartbeat || {};
   const hours = Number(hb.interval_hours || 168);
@@ -377,6 +472,7 @@ $('hbMode').onchange = () => {
   $('hbUnit').hidden = !custom;
 };
 $('addLoc').onclick = () => addRow({ name: '', lat: '', lon: '' });
+$('addBark').onclick = () => addServer({ name: '', base_url: 'https://api.day.app', device_keys: [] });
 $('geoBtn').onclick = async () => {
   try {
     const r = await api('/api/geolocate', {});
@@ -457,7 +553,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             w = self.watcher
             self._json(200, {
-                "config": {"locations": w.locations, "heartbeat": w.cfg.get("heartbeat", {})},
+                "config": {
+                    "locations": w.locations,
+                    "heartbeat": w.cfg.get("heartbeat", {}),
+                    "bark": {"servers": w.cfg.get("bark", {}).get("servers", [])},
+                },
                 "runtime": w.runtime_state(),
             })
         elif path == "/ping":
@@ -480,6 +580,9 @@ class Handler(BaseHTTPRequestHandler):
                 updates: dict[str, Any] = {"locations": locations}
                 if hb:
                     updates["heartbeat"] = hb
+                bark = _validate_bark(body.get("bark"))
+                if bark:
+                    updates["bark"] = bark
                 save_config(w.config_path, updates)
                 with open(w.config_path, encoding="utf-8") as fp:
                     import yaml
