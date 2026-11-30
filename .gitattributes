@@ -1,0 +1,3 @@
+# 统一用 LF：容器是 Linux，CRLF 会让 sh -lc 和多行脚本出问题
+* text=auto eol=lf
+*.bat text eol=crlf

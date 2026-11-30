@@ -1,0 +1,33 @@
+# 极空间专用（真实路径已填好）—— 可以直接用「导入」按钮选这个文件，避免粘贴丢缩进
+#
+# 用法二选一：
+#   A. Docker 应用 → Compose → 新增项目 → 点【导入】→ 选本文件
+#   B. 或者把下面内容整段粘进大黑框（务必保留 2 空格缩进）
+#
+# 路径请用极空间 Compose 编辑界面里的【查询路径】按钮自己取（形如 /vol1/1000/... 或 /tmp/zfsv3/...）
+# 下面写的是示例路径，直接使用前必须替换成你自己的
+
+services:
+  eq-watcher:
+    image: python:3.12-slim
+    container_name: eq-watcher
+    restart: unless-stopped
+    working_dir: /app
+    environment:
+      - TZ=Asia/Shanghai
+      - CONFIG=/app/config.yaml
+      - STATE=/app/data/state.db
+      - PYTHONUNBUFFERED=1
+    ports:
+      # 左边是 NAS 上的端口，右边是容器内的端口。
+      # 8090 在极空间上常被别的应用占用，所以映射到 18090；
+      # 若 18090 也冲突，改左边数字即可（容器内始终是 8090，config.yaml 不用动）
+      - "18090:8090"         # 访问地址 http://NAS_IP:18090（只在内网用）
+    volumes:
+      - /vol1/1000/docker/eq-bark-push/watcher:/app      # ← 换成你查询到的真实路径
+    command: sh -lc "python -c 'import requests,yaml,ruamel.yaml' 2>/dev/null || pip install -i https://pypi.tuna.tsinghua.edu.cn/simple --no-cache-dir -q -r requirements.txt; exec python main.py"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

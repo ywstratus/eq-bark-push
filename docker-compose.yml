@@ -1,0 +1,73 @@
+# 地震预警 -> iPhone(Bark) 推送服务
+#
+# 三种用法（按需取）：
+#   1) 只用官方 Bark（零配置，默认）：docker compose up -d eq-watcher
+#   2) 自建 Bark Server：            docker compose --profile selfhost up -d
+#   3) 自建 + Cloudflare Tunnel：    docker compose --profile selfhost --profile tunnel up -d
+#
+# 注意：NAS 无公网 IP 也不影响推送（推送是出站请求，手机收推送走苹果 APNs）。
+# 极空间等不支持 build 的 NAS，请改用 docker-compose.nobuild.yml。
+
+services:
+  # ---------------------------------------------------------------- 核心：抓取 + 推送
+  eq-watcher:
+    build: ./watcher
+    image: eq-bark-push/watcher:latest
+    container_name: eq-watcher
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      CONFIG: /config/config.yaml
+      STATE: /data/state.db
+    ports:
+      - "8090:8090"          # 网页配置界面，只在局域网访问，别映射到公网
+    volumes:
+      - ./watcher/config.yaml:/config/config.yaml:ro
+      - ./data/watcher:/data
+    networks:
+      - eqnet
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ---------------------------------------------------------------- 可选：自建 Bark Server
+  # 首次注册：手机连家里 Wi-Fi，Bark App 里填 http://<NAS内网IP>:8080
+  # 之后外网照收推送（device_token 已存在 ./data/bark 里，务必定期备份）
+  bark-server:
+    image: finab/bark-server:v2.3.3
+    container_name: bark-server
+    restart: unless-stopped
+    profiles: ["selfhost"]
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data/bark:/data
+    ports:
+      - "8080:8080"          # 只在内网开放，不要做路由器端口转发
+    networks:
+      - eqnet
+
+  # ---------------------------------------------------------------- 可选：Cloudflare Tunnel
+  # 想随时随地注册/管理自建 Bark Server，又不想开端口，用这个。
+  # 1) 在 Cloudflare Zero Trust -> Networks -> Tunnels 建一个隧道，复制 token 到 .env
+  # 2) 隧道里把 Hostname(bark.你的域名) 指向服务 http://bark-server:8080
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: eq-cloudflared
+    restart: unless-stopped
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run
+    environment:
+      # 用 :- 而不是 :? —— 否则没配 .env 时连基础用法 docker compose up -d 都会被拦住
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+      TZ: Asia/Shanghai
+    depends_on:
+      - bark-server
+    networks:
+      - eqnet
+
+networks:
+  eqnet:
+    driver: bridge

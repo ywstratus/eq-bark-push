@@ -1,0 +1,9 @@
+data/
+.env
+config.yaml
+config.yaml.bak
+*.bak
+watcher/config.yaml
+__pycache__/
+*.pyc
+.venv/

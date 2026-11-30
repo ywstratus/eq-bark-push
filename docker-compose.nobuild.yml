@@ -1,0 +1,35 @@
+# 免构建版 compose —— 给不支持 build 的 NAS 用（极空间 Compose 就是这种）
+#
+# 极空间：Docker 应用 → Compose → 新增项目 → 把下面 services 段整段粘贴
+#   1) 把 /vol1/1000/docker/eq-bark-push/watcher 换成界面里「查询路径」查到的真实路径
+#   2) 极空间的 Compose 不要写 version: 那一行（本文件本来就没有）
+#
+# 原理：用官方 python 镜像 + 挂载源码目录，替代自建镜像。
+# 依赖首次启动时装一次（用清华源），之后靠 `python -c 'import ...'` 检测跳过。
+#
+#   docker compose -f docker-compose.nobuild.yml up -d
+
+services:
+  eq-watcher:
+    image: python:3.12-slim
+    container_name: eq-watcher
+    restart: unless-stopped
+    working_dir: /app
+    environment:
+      - TZ=Asia/Shanghai
+      - CONFIG=/app/config.yaml
+      - STATE=/app/data/state.db
+      - PYTHONUNBUFFERED=1
+    ports:
+      - "8090:8090"          # 网页配置界面 http://NAS_IP:8090（只在内网用）
+    volumes:
+      # 冒号左边 = NAS 上的真实路径，用极空间界面里的「查询路径」按钮获取
+      # 该目录内需包含：main.py sources.py bark.py geo.py store.py requirements.txt config.yaml
+      - /vol1/1000/docker/eq-bark-push/watcher:/app
+    # 单行命令：极空间编辑器对多行 YAML 折叠语法容易出错，这里刻意不换行
+    command: sh -lc "python -c 'import requests,yaml,ruamel.yaml' 2>/dev/null || pip install -i https://pypi.tuna.tsinghua.edu.cn/simple --no-cache-dir -q -r requirements.txt; exec python main.py"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

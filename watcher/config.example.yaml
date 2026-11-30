@@ -1,0 +1,121 @@
+# ============================================================
+# 地震预警 -> Bark 推送服务  配置样例（复制为 config.yaml 后使用）
+# 大多数项可以用网页（http://NAS_IP:8090）改，改完立即生效，不用重建容器
+# ============================================================
+
+# ---------- 监控位置（可多个）----------
+# 一条地震会分别对每个位置算距离和烈度；任一位置够近够强就推送。
+# 只配 1 个位置时，通知首行是「震中 距19km」；配多个时会变成「震中 距家 19km」，
+# 并在末尾多一行列出其他命中的位置。
+locations:
+  - name: "家"
+    lat: 38.9122        # 大连（按出口 IP 实测得到，想精确到小区就改这里）
+    lon: 121.6022
+    radius_km: 300      # 可选：该位置生效的范围，不填则用 filter.max_distance_km
+    min_intensity: 2.5  # 可选：该位置生效的烈度门槛，不填则用 filter.min_local_intensity
+
+  # - name: "公司"
+  #   lat: 38.9800
+  #   lon: 121.8000
+  #   radius_km: 100
+
+# 兜底：当 locations 为空时，用下面的单点配置（可按 NAS 出口 IP 自动定位）
+location:
+  name: "家"
+  lat: 0.0
+  lon: 0.0
+  auto_from_ip: true
+
+# ---------- 筛选阈值：只要可能震感的 ----------
+filter:
+  min_magnitude: 3.5          # 速报类：M3.5 以上才推
+  eew_min_magnitude: 0.0      # 预警类：只要源报了就参与判定（预警本身意味着有影响）
+  max_distance_km: 300        # 震中距超过 300km 不推（位置里可按位置覆盖）
+  min_local_intensity: 2.5    # 本地估算烈度低于 2.5 度不推（可按位置覆盖）
+  max_age_minutes:            # 事件太老就丢弃，防止重启后刷历史
+    eew: 10
+    report: 1440
+  dedupe_cross_source: true   # 跨源指纹去重：同一次地震多源上报只响一次
+
+# ---------- 推送分级 ----------
+priority:
+  critical_distance_km: 100   # 震中距 <= 100km 的预警 -> critical，硬闯勿扰/静音
+  critical_intensity: 4.0     # 或 估算烈度 >= 4.0 度 -> 也用 critical
+
+# ---------- Bark 推送 ----------
+bark:
+  servers:
+    - name: official
+      enabled: true
+      base_url: "https://api.day.app"
+      device_keys:
+        - "把你的BarkKey填这里"   # Bark App 首页那串，形如 wFo.p3wCmHDi
+  options:
+    group: "地震预警"
+    sound: "alarm"
+    icon: ""
+    is_archive: 1
+    timeout: 10
+    retry: 2
+
+# ---------- 心跳与自监控 ----------
+heartbeat:
+  enabled: true
+  interval_hours: 168         # 心跳周期（小时）：168=每周、24=每天；enabled=false 可关闭
+  healthcheck_url: ""         # 可选：填 Healthchecks.io 的 ping URL，NAS 整机挂了你才知道
+  all_down:                   # 只在"所有数据源全部挂掉"时才告警
+    enabled: true
+    after_minutes: 15         # 所有源持续这么多分钟一次都没成功 -> 告警
+    repeat_hours: 6           # 故障持续时，最多每隔这么久重复提醒一次
+  single_source_alert: false  # 单个源连续失败是否也推送（默认关，只写日志）
+
+# ---------- 网页配置界面 ----------
+web:
+  enabled: true
+  host: "0.0.0.0"
+  port: 8090
+  token: ""                   # 可选访问口令；留空则不鉴权（仅限局域网使用）
+
+# ---------- 数据源 ----------
+# interval: 轮询间隔(秒)  timeout: 单次超时(秒)
+# ⚠️ 不要低于 5 秒；非官方接口偶发抽风属正常，靠多源冗余兜底
+sources:
+  icl:                        # 成都高新减灾研究所（全国、秒级预警）—— 主力
+    enabled: true
+    interval: 5
+    timeout: 12
+
+  wolfx_cenc_eew:             # Wolfx: 中国地震台网预警（全国）—— 备用源
+    enabled: true
+    interval: 5
+    timeout: 18              # 服务器在日本，国内访问 1~15s 波动、超时属常态；已改独立线程，不影响 ICL
+
+  wolfx_sc_eew:               # Wolfx: 四川省地震局（四川及周边）
+    enabled: false
+    interval: 5
+    timeout: 12
+
+  wolfx_fj_eew:               # Wolfx: 福建省地震局
+    enabled: false
+    interval: 5
+    timeout: 12
+
+  wolfx_cq_eew:               # Wolfx: 重庆市地震局
+    enabled: false
+    interval: 5
+    timeout: 12
+
+  wolfx_cenc_eqlist:          # Wolfx: CENC 正式测定目录（速报，分钟级）
+    enabled: true
+    interval: 300
+    timeout: 20
+
+  usgs:                       # USGS 全球速报（兜底）
+    enabled: false
+    interval: 300
+    timeout: 15
+    min_magnitude: 4.5
+
+logging:
+  level: "INFO"
+  stats_interval_minutes: 5   # 每隔几分钟打印一次各源成功率，避免日志被失败淹没
