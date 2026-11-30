@@ -141,7 +141,7 @@ docker logs -f eq-watcher
 |---|---|
 | `locations` | 监控位置列表，可多个；每项可单独设 `radius_km` 和 `min_intensity` 覆盖全局阈值。建议直接在网页里改 |
 | `location` | 兜底单点：仅当 `locations` 为空时生效，`auto_from_ip: true` 可按出口 IP 定位 |
-| `web` | 网页配置界面的开关/端口/口令（默认 8090，无口令） |
+| `web` | 网页界面的开关/**容器内端口**（默认 8090）与口令；对外端口由 compose 的 `ports` 左边决定 |
 | `filter.min_magnitude` | 速报类最低推送震级（默认 3.5） |
 | `filter.max_distance_km` | 震中距阈值（默认 300km） |
 | `filter.min_local_intensity` | 估算烈度阈值（默认 2.5 度，低于则不推） |
@@ -152,7 +152,8 @@ docker logs -f eq-watcher
 
 ## 网页配置界面
 
-启动后打开 **`http://NAS内网IP:8090`**（端口在 compose 里映射），可以在浏览器里：
+启动后打开 **`http://NAS内网IP:18090`**（容器内部监听 8090，由 compose 映射到宿主端口；
+如果用的是 `docker-compose.yml` / `docker-compose.nobuild.yml`，默认是 `http://NAS_IP:8090`），可以在浏览器里：
 
 - **配置 Bark 推送地址与 key**：默认 `https://api.day.app`，可改成自建 bark-server 的地址；支持多个通道、每个通道多个 key（冗余）
 - **增删改监控位置**（名称/纬度/经度/每个位置自己的半径与烈度门槛），支持多个位置

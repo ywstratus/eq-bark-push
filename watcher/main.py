@@ -297,7 +297,7 @@ class EarthquakeWatcher:
             raise SystemExit(
                 "配置错误：没有任何可用的监控位置。\n"
                 "请在 config.yaml 的 locations 里填至少一个位置的经纬度，"
-                "或打开网页界面（http://NAS_IP:8090）添加。"
+                "或打开网页配置界面添加（地址是 compose 里映射的宿主端口）。"
             )
         placeholder_keys = [
             key for server in self.bark.servers if server.get("enabled", True)

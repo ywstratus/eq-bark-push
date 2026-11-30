@@ -21,6 +21,7 @@ services:
       - STATE=/app/data/state.db
       - PYTHONUNBUFFERED=1
     ports:
+      # 左边是 NAS 端口，右边是容器内端口；8090 被占用就改左边（如 18090:8090）
       - "8090:8090"          # 网页配置界面 http://NAS_IP:8090（只在内网用）
     volumes:
       # 冒号左边 = NAS 上的真实路径，用极空间界面里的「查询路径」按钮获取

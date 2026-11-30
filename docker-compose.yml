@@ -20,6 +20,8 @@ services:
       CONFIG: /config/config.yaml
       STATE: /data/state.db
     ports:
+      # 左边是 NAS 端口，右边是容器内端口（config.yaml 的 web.port 保持 8090）。
+      # 若 8090 被占用，改左边即可，例如 "18090:8090"，然后访问 http://NAS_IP:18090
       - "8090:8090"          # 网页配置界面，只在局域网访问，别映射到公网
     volumes:
       - ./watcher/config.yaml:/config/config.yaml:ro
